@@ -100,6 +100,10 @@ class AudioAnalyzeConfig:
     temperature: float = DEFAULT_TEMPERATURE
     prediction: str = ""
     convert_mode: str = DEFAULT_CONVERT_MODE
+    # Prompt profile: "" (per call), or a static default that applies unless a
+    # call passes `prompt_profile`. Valid values: music | ivr. Unknown values
+    # silently coerce to music (matches _select_wrapper behavior).
+    prompt_profile: str = ""
     providers: list = None  # type: ignore[assignment]
     openrouter_model: str = DEFAULT_OPENROUTER_MODEL
     require_audio_modality: bool = DEFAULT_REQUIRE_AUDIO_MODALITY
@@ -161,12 +165,13 @@ class AudioAnalyzeConfig:
             "require_audio_modality", DEFAULT_REQUIRE_AUDIO_MODALITY
         )
         if isinstance(require_audio_modality_raw, str):
-            require_audio_modality = (
-                require_audio_modality_raw.strip().lower()
-                not in ("false", "0", "no", "off")
+            require_audio_modality = require_audio_modality_raw.strip().lower() not in (
+                "false", "0", "no", "off",
             )
         else:
             require_audio_modality = bool(require_audio_modality_raw)
+
+        prompt_profile = str(get("prompt_profile", "") or "").strip().lower()
 
         return cls(
             base_url=base_url,
@@ -179,7 +184,8 @@ class AudioAnalyzeConfig:
             temperature=temperature,
             prediction=prediction,
             convert_mode=convert_mode,
-            providers=providers,
+            prompt_profile=prompt_profile,
+            providers=providers,  # None → __post_init__ applies the default ladder
             openrouter_model=openrouter_model,
             require_audio_modality=require_audio_modality,
         )

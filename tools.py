@@ -79,19 +79,57 @@ _WRAPPER_PROMPT = (
     "no question is given, provide the full analysis."
 )
 
+# IVR / phone-tree / phone-call forensics profile. Parallel to _WRAPPER_PROMPT
+# but tuned for the tasks ASR structurally cannot answer alone: timing of
+# pauses, prompt boundaries, transfer cues, hold-music regions, and any
+# audible DTMF tones in a recorded call.
+_WRAPPER_PROMPT_IVR = (
+    "You are given an audio recording, most often of a telephone call with an "
+    "IVR (interactive voice response) system or phone tree. Your job is "
+    "forensic STRUCTURE: when each spoken prompt starts and ends, when there "
+    "is silence, hold music, beeps, ringback, DTMF keypress tones, human "
+    "speech, and especially TRANSITIONS (voice/timbre/ambience changes, an "
+    "initiating click, a brief dual tone) that signal a call transfer to a "
+    "different line, agent pool, or sub-system. Note any regions where the "
+    "caller-pressed DTMF tones are audible. Report these with precise enough "
+    "timestamps (in seconds, e.g. 0:12.3 to 0:18.6) that the reader can "
+    "calculate pause durations and dtmf timing. If you cannot actually "
+    "hear/decode the audio, say so explicitly instead of guessing. Then "
+    "answer the user's question. If no question is given, provide a full "
+    "timeline + menu-structure analysis."
+)
 
-def _build_schema_and_static_prompt(question: str) -> Tuple[str, str]:
+_PROFILES = {
+    "music": _WRAPPER_PROMPT,
+    "ivr": _WRAPPER_PROMPT_IVR,
+    "default": _WRAPPER_PROMPT,
+}
+
+def _select_wrapper(prompt_profile: str) -> str:
+    """Pick the static wrapper for the requested prompt profile.
+
+    Unknown profile names fall back to the music wrapper (most common use);
+    unknown editions are silently coerced here rather than erroring so the
+    tool is forgiving (matches vision_analyze behavior). Config default can be
+    overridden per-call.
+    """
+    key = (prompt_profile or "").strip().lower()
+    return _PROFILES.get(key, _WRAPPER_PROMPT)
+
+
+def _build_schema_and_static_prompt(question: str, prompt_profile: str) -> Tuple[str, str]:
     """Build a JSON-mimicking instruction + static prompt text.
 
-    audio_analyze has only two tool params (audio_url, question) and both
-    ALREADY occupy the dynamic per-call slots in the one-shot Gemini request:
-    `question` is inherently per-call. So the "static" part that caching would
-    help with is the WRAPPER + any config-provided prediction context. We
-    return a (static_prefix, dynamic_suffix) pair so a future cache-aware
-    caller can send static_prefix once and dynamic_suffix per call. Right now
-    we just concatenate, but keeping them split makes the intent explicit.
+    Three pieces compose the final static prompt sent to the upstream model:
+      1. Profile wrapper — _WRAPPER_PROMPT (music) or _WRAPPER_PROMPT_IVR.
+      2. Config-provided prediction context (if set) — appended by caller.
+      3. User's per-call question (dynamic tail).
+
+    The dynamic parts are inherently per-call. Splitting them out here keeps
+    a future cache-aware path easy (send static once, dynamic per call) and
+    makes prompt-debugging visible from logs. Right now we just concatenate.
     """
-    static = _WRAPPER_PROMPT
+    static = _select_wrapper(prompt_profile)
     dynamic = ""
     if question:
         dynamic = f"User's question: {question}"
@@ -607,6 +645,8 @@ async def audio_analyze_handler(args: dict, **kwargs) -> str:
         question = (args.get("question") or "").strip()
 
         cfg = get_config()
+        # Per-call profile override; fall back to config-provided default.
+        prompt_profile = (args.get("prompt_profile") or getattr(cfg, "prompt_profile", "") or "").strip()
         if not cfg.api_key:
             return _result(
                 False,
@@ -633,7 +673,10 @@ async def audio_analyze_handler(args: dict, **kwargs) -> str:
         audio_b64 = base64.b64encode(raw).decode("ascii")
         data_url = f"data:{mime};base64,{audio_b64}"
 
-        text_prompt = _WRAPPER_PROMPT
+        text_prompt = _select_wrapper(prompt_profile)
+        pred_block = _prediction_context_block(cfg)
+        if pred_block:
+            text_prompt = f"{text_prompt}{pred_block}"
         if question:
             text_prompt = f"{text_prompt}\n\nUser's question: {question}"
 

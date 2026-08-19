@@ -34,6 +34,16 @@ AUDIO_ANALYZE_SCHEMA = {
                     "a general description of what is heard."
                 ),
             },
+            "prompt_profile": {
+                "type": "string",
+                "description": (
+                    "Optional analysis profile. 'music' (default) — genre/"
+                    "instruments/production/mood. 'ivr' — phone-tree/call "
+                    "forensics (timestamps, menu prompts, silence regions, "
+                    "hold music, DTMF tones, transfers). "
+                    "Unknown values coerce to 'music'."
+                ),
+            },
         },
         "required": ["audio_url"],
     },
