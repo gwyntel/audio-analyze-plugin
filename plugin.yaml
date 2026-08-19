@@ -1,0 +1,10 @@
+name: audio-analyze
+version: 1.0.0
+description: "Audio analysis tool mirroring vision_analyze: load an audio file (URL, local path, or data: URL) and analyze it with a multimodal model via Plexus. Native-audio models hear it directly; otherwise an auxiliary audio-capable model returns a text analysis."
+author: GwynTel
+kind: standalone
+provides_tools:
+  - audio_analyze
+requires_env: []
+pip_dependencies:
+  - httpx
