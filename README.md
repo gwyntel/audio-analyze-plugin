@@ -1,3 +1,5 @@
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/gwyntel/audio-analyze-plugin)
+
 # audio-analyze
 
 Audio analysis tool for Hermes Agent, mirroring the ergonomics of the
