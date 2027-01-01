@@ -2,156 +2,83 @@
 
 # audio-analyze
 
-Audio analysis tool for Hermes Agent, mirroring the ergonomics of the
-built-in `vision_analyze` tool. Load an audio clip (URL, local file, or
-`data:` URL) and get a transcription/description/analysis from a multimodal
-model served through Plexus.
+`audio_analyze` is an asynchronous Hermes Agent tool. It sends one clip to
+**NeuralWatt MiMo-V2.6-Pro** through Plexus using `direct/neuralwatt/mimo-v2.6-pro`.
+It returns text in the same tool call. No other provider receives the clip on failure.
 
-## Tool: `audio_analyze` 🎧
-
-| Parameter   | Type   | Required | Description |
-|-------------|--------|----------|-------------|
-| `audio_url` | string | yes      | Audio URL (`http(s)://`), local file path, or `data:` URL. |
-| `question`  | string | no       | Specific instruction — e.g. `transcribe verbatim`, `genre and mood in 2 sentences`, `BPM and key estimate`. Omitted → general description of what is heard. |
-
-Returns JSON: `{ success, analysis, audio_bytes, format, source_format, model, leg, usage, audio_token_count }`
-on success, `{ success: false, error, ... }` on failure. The handler never raises.
-
-Accepted formats: wav, mp3, m4a/aac, ogg, flac, opus. With the default
-`convert_mode: auto`, non-WAV/FLAC sources are transcoded via ffmpeg to
-16 kHz mono WAV before upload. Sources over `max_audio_bytes`
-(default 25 MB) are refused with a message telling the agent to trim first.
-
-## Backend: Plexus raw-passthrough fallback ladder
-
-The plugin sends the audio to Plexus raw passthrough endpoints rather than a
-single alias. By default it tries:
-
-1. `geminifree0` — Gemini-native raw passthrough  
-   `POST {origin}/raw/geminifree0/v1beta/models/{model}:generateContent`
-2. `geminifree1` — second free Gemini key/leg for rotation  
-   `POST {origin}/raw/geminifree1/v1beta/models/{model}:generateContent`
-3. `openrouter` — paid OpenRouter chat-completions fallback  
-   `POST {origin}/raw/openrouter/chat/completions`
-
-The Plexus origin is derived from `base_url` by stripping any trailing
-`/v1` or `/v1beta`. Authorization is always `Bearer ${PLEXUS_API_KEY}`;
-Plexus substitutes the appropriate upstream credential for each raw leg.
-
-Fallback behavior:
-
-- On HTTP `429` or any `5xx` response (commonly `503` high-demand), the
-  plugin moves to the next leg.
-- On a successful `2xx` response, the plugin parses the native response
-  shape for that leg.
-- Network/timeouts also trigger fallback to the next leg.
-- If all legs fail, the tool returns `success: false` with the last leg,
-  last status code, and last error.
-
-Verified working legs on 2026-08-19 using `/tmp/probe.wav`:
-- Gemini raw response evidence: `/tmp/raw_response.json`
-- OpenRouter raw response evidence: `/tmp/or_response.json`
-
-## Audio-modality loud-fail guard
-
-Because a model that never receives audio can still produce a confident
-hallucinated answer, the plugin validates usage metadata after a successful
-response when `require_audio_modality` is enabled (default: `true`).
-
-- For Gemini-native legs, it requires:
-  `usageMetadata.promptTokensDetails[].modality == "AUDIO"` with
-  `tokenCount > 0`.
-- For the OpenRouter leg, it requires:
-  `usage.prompt_tokens_details.audio_tokens > 0`.
-
-If no audio tokens are present, the tool fails loudly with:
+## Usage
 
 ```json
-{
-  "success": false,
-  "error": "audio_dropped: ...",
-  "leg": "...",
-  "statusCode": 200,
-  "usage": {},
-  "audio_token_count": 0,
-  "response_excerpt": "..."
-}
+{"audio_url": "/path/to/clip.flac", "question": "Which instruments enter first?"}
 ```
 
-This prevents returning an analysis that was generated without actually
-hearing the audio.
+- `audio_url` (required): local path, `file://` URL, HTTP(S) URL, or base64 `data:` URL.
+  Use only recordings you are authorized to share. Hermes checks local files and
+  applies URL safety and website policies to downloads and redirects.
+- `question` (optional): a specific question about the recording.
+- `prompt_profile` (optional): `music` for instrumentation, production and mood;
+  `ivr` for call timelines, menu prompts, tones and transfers; `meeting` for
+  speaker-labeled transcripts. Unknown profiles use `music`.
+
+## Audio and limits
+
+FFmpeg decodes the first audio stream locally, including for WAV and FLAC.
+The upload is always **48,000 Hz, two channels, signed 16-bit little-endian PCM WAV**.
+Metadata and chapters are removed. The tool sends one base64 `input_audio` part
+before the text prompt to `/v1/chat/completions`. It never sends the source URL.
+
+The default source limit is 100 MiB. [NeuralWatt's decoded audio limit](https://docs.neuralwatt.com/api/chat-completions#audio-input)
+is 25 MiB (26,214,400 bytes) including the WAV header. At 192,000 bytes/second
+that is about **2 minutes 16 seconds**. A small compressed source may still exceed
+this limit. Trim or split it before calling the tool. There is no silent truncation,
+raw fallback or automatic chunking. Conversion failure prevents the upload.
+
+## Results
+
+Success returns `success`, `analysis`, `model`, `leg`, `audio_bytes`, `format`,
+`source_format` (a filename or MIME hint), `conversion`, `usage`, `audio_token_count`
+and `statusCode`. `audio_bytes` counts the WAV, not base64 or JSON overhead.
+A missing or zero `usage.prompt_tokens_details.multimodal_tokens.audio` count,
+wrong model, empty answer or token-limit truncation fails rather than returning
+unverified analysis. Failures include `success: false` and `error`.
+
+`meeting` asks for JSON with `segments` (`speaker`, `start`, `end`, `text`) and
+`speakers`, plus an optional `answer` for a question. The tool returns `transcript`,
+`transcript_parsed` and readable `analysis`. Unparseable output is retained in
+`raw_response` with `transcript_parsed: false`. Timestamps are estimates.
 
 ## Configuration
 
-Add to `~/.hermes/config.yaml`:
+Use a current Hermes installation with `httpx` and FFmpeg 6.1+ with the `fd`
+protocol. Enable `audio-analyze` and provide `PLEXUS_API_KEY` in the active
+profile's `.env`. The key must be allowed to use the direct route.
+Set the Plexus URL in `plugins.entries.audio-analyze.base_url`, or use
+`PLEXUS_BASE_URL` in the profile's `.env`. If neither is set, the plugin uses
+the single Hermes custom provider named `Plexus Gateway`. It never assumes
+that the active chat provider is Plexus. Replace the example URL below with
+your own gateway. Other settings are optional.
 
 ```yaml
-plugins:
-  enabled:
-    - audio-analyze
-  entries:
-    audio-analyze:
-      base_url: https://plexus.nebulosa-bass.ts.net/v1
-      api_key: ${PLEXUS_API_KEY}
-      model: gemini-3.7-flash
-      openrouter_model: google/gemini-3.7-flash
-      providers:
-        - geminifree0
-        - geminifree1
-        - openrouter
-      require_audio_modality: true
-      thinking_budget: 16384
-      temperature: 1.0
-      timeout_seconds: 600
-      max_audio_bytes: 26214400
-      convert_mode: auto
-      prediction: ""
+base_url: https://plexus.example.org/v1
+api_key: ${PLEXUS_API_KEY}
+max_audio_bytes: 104857600
+prompt_profile: music
+prediction: ""
+temperature: 1.0
+timeout_seconds: 600
+meeting_max_output_tokens: 16384
 ```
 
-### New knobs
+`max_audio_bytes` can lower both caps but cannot raise the provider limit.
+`prediction` adds context once. Music and IVR use a 4,000-token budget including
+reasoning. Meeting uses JSON mode without reasoning. Legacy `providers`, `model`,
+`openrouter_model`, `api_shape`, `thinking_budget`, `convert_mode` and
+`require_audio_modality` are ignored. The route, conversion and audio check are fixed.
 
-| Key | Default | Meaning |
-|---|---:|---|
-| `providers` | `["geminifree0", "geminifree1", "openrouter"]` | Ordered fallback ladder. Entries other than `openrouter` are treated as Gemini-native Plexus raw legs. |
-| `openrouter_model` | `google/gemini-3.7-flash` | Model name sent in the OpenRouter chat-completions payload. |
-| `require_audio_modality` | `true` | If true, successful responses must prove audio tokens were consumed; otherwise return `audio_dropped`. |
+Restart Hermes to load local source changes. Run offline tests from the Hermes
+source directory with its Python environment active (the plugin has a `tools.py`
+that would otherwise shadow the Hermes `tools` package):
 
-### Backward compatibility
-
-Existing knobs keep their behavior:
-
-- `base_url` may still include `/v1`; the raw-passthrough code strips it to
-  derive the Plexus origin.
-- `api_key` still defaults to `${PLEXUS_API_KEY}`.
-- `model` is used for Gemini-native legs.
-- `api_shape` remains accepted in config for compatibility, but the runtime
-  now chooses payload shape per leg: Gemini-native for Gemini raw legs and
-  OpenAI chat shape for `openrouter`.
-- `thinking_budget`, `temperature`, `timeout_seconds`, `max_audio_bytes`,
-  `prediction`, and `convert_mode` behave as before.
-
-## check_fn
-
-`check_audio_requirements` now only checks that an API key is available
-(typically `PLEXUS_API_KEY` from `~/.hermes/.env`). It no longer probes a
-single backend endpoint, because the ladder may succeed on another leg even
-if one endpoint is temporarily unavailable.
-
-## Files
-
-```text
-audio-analyze/
-├── plugin.yaml    # manifest: standalone, provides_tools [audio_analyze]
-├── __init__.py    # register(ctx) → ctx.register_tool(...)
-├── schemas.py     # AUDIO_ANALYZE_SCHEMA
-├── config.py      # config dataclass, dotenv loading, ladder settings
-├── tools.py       # handler, source resolution, ffmpeg, raw ladder
-└── README.md
+```sh
+python -B -m unittest discover -s ~/.hermes/plugins/audio-analyze/tests -v
 ```
-
-## Notes
-
-- No dependencies beyond `httpx`, already present in Hermes runtime.
-- The OpenRouter leg is paid and should normally remain last.
-- Use `convert_mode: auto` or `always` for unreliable containers; the probe
-  used 16 kHz mono WAV successfully on all three legs.
