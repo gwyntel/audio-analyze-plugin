@@ -1,15 +1,4 @@
-"""audio-analyze — Hermes Agent plugin for audio analysis via multimodal LLMs.
-
-Mirrors the ergonomics of the built-in ``vision_analyze`` tool:
-
-* Accepts an HTTP(S) URL, a local file path, or a ``data:`` URL.
-* If the active model supports audio natively, the bytes are attached to the
-  tool result and the main model hears the clip itself on its next turn.
-* Otherwise the clip is sent to an auxiliary audio-capable multimodal model
-  (Plexus by default) that returns a text transcription/analysis.
-
-Entry point: ``register(ctx)`` registers the ``audio_analyze`` tool.
-"""
+"""Register the audio_analyze tool with Hermes Agent."""
 from __future__ import annotations
 
 import logging
@@ -30,7 +19,7 @@ def register(ctx) -> None:
         check_fn=check_audio_requirements,
         requires_env=[],
         is_async=True,
-        description="Analyze audio with a multimodal model",
+        description="Analyze audio with MiMo-V2.6-Pro on NeuralWatt",
         emoji="🎧",
     )
     logger.info("audio-analyze plugin registered")

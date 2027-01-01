@@ -1,47 +1,30 @@
-"""Tool schema for the audio-analyze plugin.
-
-Mirrors the shape and tone of the built-in ``vision_analyze`` schema so the
-agent treats audio loading the same way it treats image loading.
-"""
-from __future__ import annotations
+"""Hermes schema for audio_analyze."""
 
 AUDIO_ANALYZE_SCHEMA = {
     "name": "audio_analyze",
     "description": (
-        "Load an audio file (or streamable URL) so you can hear it. Accepts a "
-        "URL, local file path, or data: URL. If the active model has native "
-        "audio, the audio is attached to your context and you transcribe/"
-        "analyze it yourself on the next turn; otherwise falls back to an "
-        "auxiliary audio-capable multimodal model that returns a text "
-        "analysis."
+        "Transcode audio locally to 48 kHz stereo WAV and send it through Plexus "
+        "to NeuralWatt MiMo-V2.6-Pro for text analysis. Use only audio you are "
+        "authorized to share. Single clip, up to 25 MiB after conversion "
+        "(about 2 minutes 16 seconds). Longer clips must be trimmed first."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "audio_url": {
                 "type": "string",
-                "description": (
-                    "Audio URL (http/https), local file path, or data: URL "
-                    "to load."
-                ),
+                "description": "Local path, HTTP(S) URL, or base64 audio data URL.",
             },
             "question": {
                 "type": "string",
-                "description": (
-                    "Optional specific question/instruction about the audio "
-                    "(e.g. 'transcribe verbatim', 'genre and mood in 2 "
-                    "sentences', 'BPM and key estimate'). If omitted, returns "
-                    "a general description of what is heard."
-                ),
+                "description": "Optional question or instruction about the clip.",
             },
             "prompt_profile": {
                 "type": "string",
                 "description": (
-                    "Optional analysis profile. 'music' (default) — genre/"
-                    "instruments/production/mood. 'ivr' — phone-tree/call "
-                    "forensics (timestamps, menu prompts, silence regions, "
-                    "hold music, DTMF tones, transfers). "
-                    "Unknown values coerce to 'music'."
+                    "music (default): genre, instrumentation, production and mood; "
+                    "ivr: call timeline and menu structure; meeting: timestamped "
+                    "transcript with speaker labels."
                 ),
             },
         },
